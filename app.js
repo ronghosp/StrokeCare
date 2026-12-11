@@ -1,6 +1,6 @@
 /* StrokeCare ร้องกวาง — หน้าเว็บ (GitHub Pages) */
 'use strict';
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 const API = 'https://script.google.com/macros/s/AKfycbz9o9zJ5H4-ePofIBhLq7rTB-rSc6ZcZ3h4twpxTLApWJt__-0_MtvdW64FNUc9w4Whhg/exec'; // ← ใส่ URL web app ของ GAS
 
 const $ = s => document.querySelector(s);
@@ -10,6 +10,11 @@ const localDate = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1
 let TODAY = localDate();
 const add = (d, n) => { const x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
 const th = d => d ? new Date(d + 'T00:00:00Z').toLocaleDateString('th-TH', {day:'numeric', month:'short', year:'2-digit', timeZone:'UTC'}) : '-';
+const snap = {
+  get(){ try { return JSON.parse(sessionStorage.getItem('sc_snap')); } catch (e) { return null; } },
+  set(v){ try { sessionStorage.setItem('sc_snap', JSON.stringify(v)); } catch (e) {} },
+  del(){ try { sessionStorage.removeItem('sc_snap'); } catch (e) {} }
+};
 const store = {
   get(k){ try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } },
   set(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
@@ -22,7 +27,7 @@ async function api(a, body = {}){
   pending++; $('#busy').hidden = false;
   try {
     const sess = store.get('sc_sess');
-    const r = await fetch(API, {method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body:JSON.stringify(Object.assign({a, s:sess && sess.t}, body)), redirect:'follow', credentials:'omit'});
+    const r = await fetch(API, {method:'POST', headers:{'Content-Type':'text/plain;charset=utf-8'}, body:JSON.stringify(Object.assign({a, s:sess && sess.t, ver:D && D.ver}, body)), redirect:'follow', credentials:'omit'});
     const j = await r.json();
     if (!j.ok) { if (j.relogin) relogin(j.error); throw new Error(j.error || 'เกิดข้อผิดพลาด'); }
     if (j.version) $('#ver').textContent = `v${APP_VERSION} · server v${j.version}`;
@@ -37,11 +42,23 @@ let D = null, page = 'tasks', cur = null, form = null, editRec = null, q = '', a
 let auth = {step:'email'};
 const P = () => D ? D.patients : [];
 const me = () => D.me, role = () => D.me.role;
+const REG_ROLES = {er:'พยาบาล ER', ncd:'พยาบาล NCD', pt:'นักกายภาพบำบัด', hv:'ทีมเยี่ยมบ้าน', rps:'รพ.สต.'};
+const AREAS = ['ร้องกวาง','น้ำเลา','ร้องเข็ม','บ้านเวียง','ทุ่งศรี','แม่ยางตาล','แม่ยางฮ่อ','ไผ่โทน','แม่ยางร้อง','ห้วยโรง','แม่ทราย'];
 const HOME = ['กลับบ้าน','ส่งกลับ IMC bed รพ.ร้องกวาง'], OPEN = ['ยังนอน รพ.','ติดตามไม่ได้'];
 const REC = {outcome:['er'], pt:['pt'], ncd:['ncd','rps'], hv:['hv','rps','ncd','pt']};
 const TEAM = {er:'ER', pt:'กายภาพ', ncd:'NCD', hv:'เยี่ยมบ้าน'};
 const can = k => role() === 'admin' || REC[k].includes(role());
-function setData(j){ D = j; if (cur) cur = P().find(p => p.pid === cur.pid) || null; }
+function setData(j){
+  if (j.notModified && D) { D.ver = j.ver; return; }
+  if (j.delta && D) {
+    const i = D.patients.findIndex(p => p.pid === j.pid);
+    if (j.patient) { if (i >= 0) D.patients[i] = j.patient; else D.patients.push(j.patient); } else if (i >= 0) D.patients.splice(i, 1);
+    D.ver = j.ver;
+  } else if (j.patients) D = j;
+  else return;
+  if (cur) cur = P().find(p => p.pid === cur.pid) || null;
+  snap.set(D);
+}
 
 /* ---------- clinical logic ---------- */
 const found = x => !x.status || x.status === 'พบผู้ป่วย';
@@ -94,7 +111,7 @@ const stage = p => [['ER', 1], ['ผลจำหน่าย', p.out], ['กา�
 const devKey = e => 'sc_dev_' + e;
 function myDevice(email){ const d = store.get(devKey(email)); if (d && d.exp > Date.now()) return d.t; store.del(devKey(email)); return null; }
 function relogin(msg){
-  store.del('sc_sess'); D = null; document.body.classList.remove('in');
+  store.del('sc_sess'); snap.del(); D = null; document.body.classList.remove('in');
   const email = store.get('sc_email'); if (msg && /OTP/.test(msg) && email) store.del(devKey(email));
   if (msg) toast(msg); startAuth(email);
 }
@@ -109,9 +126,17 @@ function renderAuth(){
   const pin = (id, l) => `<label for="${id}">${l}</label><input id="${id}" type="password" inputmode="numeric" maxlength="6" autocomplete="off">`;
   const btn = t => `<p class="row"><button class="btn">${t}</button><button type="button" class="btn alt" data-a="restart">เปลี่ยนอีเมล</button></p>`;
   const hello = a.name ? `<div class="hello"><b>ยินดีต้อนรับ ${esc(a.name)}</b><br>${esc(a.roleName)} · ${esc(a.welcome)}</div>` : '';
-  if (a.step === 'email') h = `<label for="mail">Gmail</label><input id="mail" type="email" autocomplete="email" value="${esc(a.email || '')}" placeholder="name@gmail.com"><p><button class="btn">ต่อไป</button></p>`;
-  else if (a.step === 'denied') h = `<div class="hello"><b>${esc(a.email)}</b><br>ยังไม่ได้รับสิทธิ์ ต้องให้ผู้ดูแลระบบอนุญาตก่อน</div><label for="rname">ชื่อ-สกุล และหน่วยงาน</label><input id="rname" maxlength="100">${btn('ส่งคำขอสิทธิ์')}`;
-  else if (a.step === 'pending') h = `<div class="hello"><b>รอผู้ดูแลระบบอนุญาต</b><br>${esc(a.email)}</div><p class="row"><button class="btn">ตรวจสอบอีกครั้ง</button><button type="button" class="btn alt" data-a="restart">เปลี่ยนอีเมล</button></p>`;
+  if (a.step === 'email') h = `<label for="mail">Gmail</label><input id="mail" type="email" autocomplete="email" value="${esc(a.email || '')}" placeholder="name@gmail.com"><p><button class="btn">ต่อไป</button></p><p class="mute">ผู้ใช้ใหม่: กรอก Gmail แล้วกด "ต่อไป" ระบบจะพาไปหน้าลงทะเบียน</p>`;
+  else if (a.step === 'denied') h = `<h3 style="margin-top:12px">ลงทะเบียนผู้ใช้ใหม่</h3><div class="mute">${esc(a.email)} · ผู้ดูแลระบบจะตรวจสอบก่อนเปิดสิทธิ์</div>
+    <label for="rname">ชื่อ-สกุล *</label><input id="rname" maxlength="100" autocomplete="name">
+    <label for="rpos">ตำแหน่ง *</label><input id="rpos" maxlength="100" placeholder="เช่น พยาบาลวิชาชีพชำนาญการ">
+    <label for="runit">หน่วยงาน *</label><input id="runit" maxlength="100" placeholder="เช่น งานอุบัติเหตุฉุกเฉิน / รพ.สต.บ้าน...">
+    <label for="rrole">บทบาทที่ขอใช้งาน *</label><select id="rrole"><option value="">- เลือก -</option>${Object.entries(REG_ROLES).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select>
+    <div id="rtwrap" hidden><label for="rtam">ตำบลที่รับผิดชอบ *</label><select id="rtam"><option value="">- เลือก -</option>${AREAS.map(x => `<option>${x}</option>`).join('')}</select></div>
+    <label for="rphone">เบอร์โทร</label><input id="rphone" type="tel" maxlength="20" autocomplete="tel">
+    <label for="rnote">หมายเหตุถึงผู้ดูแลระบบ</label><input id="rnote" maxlength="300">
+    ${btn('ส่งคำขอลงทะเบียน')}`;
+  else if (a.step === 'pending') h = `<div class="hello"><b>ส่งคำขอลงทะเบียนแล้ว — รอผู้ดูแลระบบอนุญาต</b><br>${esc(a.email)}<br><span class="mute">เมื่อได้รับอนุญาต กด "ตรวจสอบอีกครั้ง" เพื่อเข้าใช้งาน</span></div><p class="row"><button class="btn">ตรวจสอบอีกครั้ง</button><button type="button" class="btn alt" data-a="restart">เปลี่ยนอีเมล</button></p><button type="button" class="link" data-a="reedit">แก้ไขข้อมูลที่ลงทะเบียน</button>`;
   else if (a.step === 'otp') h = hello + `<p>ยืนยันตัวตนด้วยรหัสที่ส่งไปทาง Gmail (เครื่องนี้จะจำไว้ 30 วัน)</p>${btn('ส่งรหัส OTP')}`;
   else if (a.step === 'code') h = hello + `<p>ส่งรหัสไปที่ ${esc(a.email)} แล้ว (ใช้ได้ 10 นาที)</p><label for="code">รหัส OTP 6 หลัก</label><input id="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code">${btn('ยืนยัน')}`;
   else if (a.step === 'setpin') h = hello + pin('p1', 'ตั้ง PIN ของคุณ (ตัวเลข 4–6 หลัก ไม่ใช่ 1111 หรือ 1234)') + pin('p2', 'พิมพ์ PIN อีกครั้ง') + btn('บันทึก PIN');
@@ -122,7 +147,12 @@ function renderAuth(){
 async function authSubmit(){
   const a = auth;
   if (a.step === 'email') { const m = $('#mail').value.trim().toLowerCase(); if (!/^\S+@gmail\.com$/.test(m)) return toast('กรุณาใช้ Gmail'); store.set('sc_email', m); return startAuth(m); }
-  if (a.step === 'denied') { const n = $('#rname').value.trim(); if (!n) return toast('กรุณากรอกชื่อ'); await api('request', {email:a.email, name:n}); a.step = 'pending'; return renderAuth(); }
+  if (a.step === 'denied') {
+    const v = id => $(id).value.trim(), body = {email:a.email, name:v('#rname'), position:v('#rpos'), unit:v('#runit'), role:v('#rrole'), tambon:v('#rtam'), phone:v('#rphone'), note:v('#rnote')};
+    if (!body.name || !body.position || !body.unit) return toast('กรุณากรอกช่องที่มี * ให้ครบ');
+    if (!body.role) return toast('กรุณาเลือกบทบาทที่ขอ'); if (body.role === 'rps' && !body.tambon) return toast('กรุณาเลือกตำบล');
+    const j = await api('request', body); if (j.state === 'approved') return startAuth(a.email); a.step = 'pending'; return renderAuth();
+  }
   if (a.step === 'pending') return startAuth(a.email);
   if (a.step === 'otp') { await api('sendOtp', {email:a.email}); a.step = 'code'; return renderAuth(); }
   if (a.step === 'code') { const j = await api('verifyOtp', {email:a.email, code:$('#code').value}); store.set(devKey(a.email), {t:j.device, exp:j.deviceExp}); a.step = 'setpin'; return renderAuth(); }
@@ -135,11 +165,12 @@ async function authSubmit(){
 async function enter(j){
   store.set('sc_sess', {t:j.session, exp:j.sessionExp, email:auth.email});
   $('#login').innerHTML = ''; const keep = D == null && cur;
-  setData(await api('bootstrap'));
+  D = null; setData(j.patients ? j : await api('bootstrap'));
   if (!keep) { page = role() === 'admin' ? 'dash' : 'tasks'; cur = form = null; }
   render(); toast('ยินดีต้อนรับ ' + me().name);
 }
 function lock(){ const s = store.get('sc_sess'); if (s) api('logout').catch(() => {}); setTimeout(() => relogin(), 0); }
+setInterval(() => { if (D && !form && document.visibilityState === 'visible') api('bootstrap').then(j => { if (!j.notModified) { setData(j); render(); } }).catch(() => {}); }, 180000);
 setInterval(() => { TODAY = localDate(); const s = store.get('sc_sess'); if (D && (!s || Date.now() >= s.exp)) relogin('ครบ 4 ชั่วโมง กรุณาใส่ PIN อีกครั้ง'); }, 30000);
 
 /* ---------- pages ---------- */
@@ -205,7 +236,7 @@ function dash(){
 const roleOpts = r => Object.entries(D.roles).map(([k, v]) => `<option value="${k}"${k === r ? ' selected' : ''}>${esc(v)}</option>`).join('');
 const areaOpts = t => D.tambon.filter(x => x !== 'นอกเขต').map(x => `<option${x === t ? ' selected' : ''}>${esc(x)}</option>`).join('');
 function usersPage(){
-  return `<div class="card"><h3>คำขอรออนุญาต (${D.requests.length})</h3>${D.requests.map((r, i) => `<div class="urow"><div><b>${esc(r.name)}</b><div class="mute">${esc(r.email)}</div></div><div><select id="rr${i}" aria-label="บทบาท">${roleOpts('er')}</select><select id="rt${i}" aria-label="ตำบล"><option value="">ตำบล (เฉพาะ รพ.สต.)</option>${areaOpts()}</select></div><div class="row"><button class="btn" data-ok="${i}">อนุญาต</button>${delBtn('req:' + r.email, 'ปฏิเสธ')}</div></div>`).join('') || '<div class="mute">ไม่มีคำขอ</div>'}</div>
+  return `<div class="card"><h3>คำขอรออนุญาต (${D.requests.length})</h3>${D.requests.map((r, i) => `<div class="urow"><div><b>${esc(r.name)}</b><div class="mute">${esc(r.email)}${r.phone ? ' · ' + esc(r.phone) : ''}</div><div class="mute">${esc(r.position || '-')} · ${esc(r.unit || '-')}</div><div class="mute">ขอเป็น: ${esc(D.roles[r.role] || '-')}${r.tambon ? ' ต.' + esc(r.tambon) : ''} · ${r.at ? new Date(r.at).toLocaleDateString('th-TH') : ''}</div>${r.note ? `<div class="mute">หมายเหตุ: ${esc(r.note)}</div>` : ''}</div><div><select id="rr${i}" aria-label="บทบาท">${roleOpts(D.roles[r.role] ? r.role : 'er')}</select><select id="rt${i}" aria-label="ตำบล"><option value="">ตำบล (เฉพาะ รพ.สต.)</option>${areaOpts(r.tambon)}</select></div><div class="row"><button class="btn" data-ok="${i}">อนุญาต</button>${delBtn('req:' + r.email, 'ปฏิเสธ')}</div></div>`).join('') || '<div class="mute">ไม่มีคำขอ</div>'}</div>
   <div class="card"><h3>ผู้มีสิทธิ์ใช้งาน (${D.users.length})</h3>${D.users.map((u, i) => `<div class="urow"><div><b>${esc(u.name)}</b><div class="mute">${esc(u.email)}</div></div><div><select data-role="${i}" aria-label="บทบาท"${u.email === me().email ? ' disabled' : ''}>${roleOpts(u.role)}</select>${u.role === 'rps' ? `<select data-area="${i}" aria-label="ตำบล">${areaOpts(u.tambon)}</select>` : ''}</div><div class="row">${u.email === me().email ? '<span class="chip">บัญชีของคุณ</span>' : `<button class="link" data-reset="${i}">รีเซ็ต PIN</button>${delBtn('user:' + u.email, 'ถอนสิทธิ์')}`}</div></div>`).join('')}</div>
   <form class="card" data-f="adduser"><h3>เพิ่มผู้ใช้</h3><div class="grid"><div><label for="un">ชื่อ-สกุล</label><input id="un" maxlength="100"></div><div><label for="ue">Gmail</label><input id="ue" type="email"></div><div><label for="ur">บทบาท</label><select id="ur">${roleOpts('er')}</select></div><div><label for="ut">ตำบล (เฉพาะ รพ.สต.)</label><select id="ut"><option value="">-</option>${areaOpts()}</select></div></div><p><button class="btn">อนุญาตสิทธิ์</button></p></form>`;
 }
@@ -240,6 +271,7 @@ document.addEventListener('click', e => run(async () => {
   if (!e.target.closest('#side')) $('#side').classList.remove('open');
   const el = e.target.closest('[data-a],[data-go],[data-p],[data-rec],[data-edit],[data-del],[data-ok],[data-reset]'); if (!el) return; const d = el.dataset;
   if (d.a === 'restart') { store.del('sc_email'); auth = {step:'email'}; return renderAuth(); }
+  if (d.a === 'reedit') { auth.step = 'denied'; return renderAuth(); }
   if (d.a === 'forgot') { store.del(devKey(auth.email)); auth.step = 'otp'; return renderAuth(); }
   if (!D) return;
   if (d.del) {
@@ -264,12 +296,14 @@ document.addEventListener('click', e => run(async () => {
   render(); scrollTo(0, 0);
 }));
 document.addEventListener('change', e => run(async () => {
+  if (e.target.id === 'rrole') { $('#rtwrap').hidden = e.target.value !== 'rps'; return; }
   const {role:i, area:j} = e.target.dataset; if (i == null && j == null) return;
   const u = D.users[i ?? j], ro = i != null ? e.target.value : u.role;
   const tb = j != null ? e.target.value : ro === 'rps' ? (u.tambon || D.tambon[0]) : '';
   await call('users', {op:'role', email:u.email, role:ro, tambon:tb}, 'บันทึกแล้ว');
 }));
 document.addEventListener('input', e => {
+  if (e.target.id === 'rrole') $('#rtwrap').hidden = e.target.value !== 'rps';
   if (e.target.id === 'q') { q = e.target.value; $('#res').innerHTML = results(); }
   if (e.target.classList.contains('bi')) { const s = [...document.querySelectorAll('.bi')], n = s.filter(x => x.value !== '').length, t = s.reduce((a, x) => a + +x.value, 0); $('#bisum').textContent = n < 10 ? `ตอบแล้ว ${n}/10` : `รวม ${t}/20`; }
 });
@@ -295,6 +329,10 @@ document.addEventListener('submit', e => { e.preventDefault(); const btn = e.tar
 (async () => {
   $('#ver').textContent = 'v' + APP_VERSION;
   const s = store.get('sc_sess');
-  if (s && s.exp > Date.now()) { auth = {email:s.email, step:'pin'}; try { setData(await api('bootstrap')); page = role() === 'admin' ? 'dash' : 'tasks'; return render(); } catch (e) { return; } }
+  if (s && s.exp > Date.now()) {
+    auth = {email:s.email, step:'pin'}; const c = snap.get();
+    if (c && c.me && c.me.email === s.email) { D = c; page = role() === 'admin' ? 'dash' : 'tasks'; render(); }
+    try { setData(await api('bootstrap')); if (!c) page = role() === 'admin' ? 'dash' : 'tasks'; return render(); } catch (e) { return; }
+  }
   startAuth(store.get('sc_email'));
 })();

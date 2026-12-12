@@ -1,6 +1,6 @@
 /* StrokeCare ร้องกวาง — หน้าเว็บ (GitHub Pages) */
 'use strict';
-const APP_VERSION = '1.1.1';
+const APP_VERSION = '1.2.1';
 const API = 'https://script.google.com/macros/s/AKfycbz9o9zJ5H4-ePofIBhLq7rTB-rSc6ZcZ3h4twpxTLApWJt__-0_MtvdW64FNUc9w4Whhg/exec'; // ← ใส่ URL web app ของ GAS
 
 const $ = s => document.querySelector(s);

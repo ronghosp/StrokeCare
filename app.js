@@ -1,6 +1,6 @@
 /* StrokeCare ร้องกวาง — หน้าเว็บ (GitHub Pages) */
 'use strict';
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.1.1';
 const API = 'https://script.google.com/macros/s/AKfycbz9o9zJ5H4-ePofIBhLq7rTB-rSc6ZcZ3h4twpxTLApWJt__-0_MtvdW64FNUc9w4Whhg/exec'; // ← ใส่ URL web app ของ GAS
 
 const $ = s => document.querySelector(s);
@@ -285,7 +285,7 @@ document.addEventListener('click', e => run(async () => {
   armed = '';
   if (d.a === 'logout') return lock();
   if (d.a === 'refresh') return call('bootstrap', {}, 'อัปเดตข้อมูลแล้ว');
-  if (d.a === 'csv') { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv()], {type:'text/csv'})); a.download = `strokecare_${TODAY}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); return; }
+  if (d.a === 'csv') { await api('logExport', {what:`CSV ${P().length} ราย`}); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv()], {type:'text/csv'})); a.download = `strokecare_${TODAY}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); return; }
   if (d.a === 'cancel') { if (form) { form = null; editRec = null; } else cur = null; if (page === 'new') page = 'tasks'; }
   else if (d.go) { page = d.go; cur = form = editRec = null; $('#side').classList.remove('open'); }
   else if (d.p) { cur = P().find(p => p.pid === d.p); form = null; }
